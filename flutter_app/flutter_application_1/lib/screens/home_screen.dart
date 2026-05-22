@@ -28,6 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final PageController _bannerCtrl = PageController(viewportFraction: 1);
   int _bannerIndex = 0;
   Timer? _autoTimer;
+  int _homeLoadRequestId = 0;
 
   bool _loading = true;
   List<Product> _products = [];
@@ -75,134 +76,160 @@ class _HomeScreenState extends State<HomeScreen> {
     return visible;
   }
 
-Future<void> _loadHome() async {
-  setState(() {
-    _loading = true;
-  });
+  Future<void> _loadHome() async {
+    final requestId = ++_homeLoadRequestId;
+    setState(() {
+      _loading = true;
+    });
 
-  final department = selectedDepartmentNotifier.value;
+    final department = selectedDepartmentNotifier.value;
 
-  List<Category> loadedCategories = [];
-  List<Product> loadedProducts = [];
-  List<HomeBanner> banners = [];
-  List<HomeCollection> collections = [];
-  final Map<int, List<Product>> collectionProducts = {};
+    List<Category> loadedCategories = [];
+    List<Product> loadedProducts = [];
+    List<HomeBanner> banners = [];
+    List<HomeCollection> collections = [];
+    final Map<int, List<Product>> collectionProducts = {};
 
-  try {
-    final categoriesRes = await categoriesService.list(audience: department);
+    try {
+      final categoriesRes = await categoriesService.list(audience: department);
 
-    if (categoriesRes['success'] == true && categoriesRes['categories'] is List) {
-      loadedCategories = (categoriesRes['categories'] as List)
-          .whereType<Map>()
-          .map((e) => Category.fromJson(Map<String, dynamic>.from(e)))
-          .where((c) => c.parentId == null)
-          .toList();
+      if (categoriesRes['success'] == true &&
+          categoriesRes['categories'] is List) {
+        loadedCategories = (categoriesRes['categories'] as List)
+            .whereType<Map>()
+            .map((e) => Category.fromJson(Map<String, dynamic>.from(e)))
+            .where((c) => c.parentId == null)
+            .toList();
+      }
+    } catch (e) {
+      debugPrint('HOME categories error: $e');
     }
-  } catch (e) {
-    debugPrint('HOME categories error: $e');
-  }
 
-  try {
-    final productsRes = await productsService.list();
+    try {
+      final productsRes = await productsService.list();
 
-    if (productsRes['success'] == true && productsRes['products'] is List) {
-      loadedProducts = (productsRes['products'] as List)
-          .whereType<Map>()
-          .map((e) => Product.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+      if (productsRes['success'] == true && productsRes['products'] is List) {
+        loadedProducts = (productsRes['products'] as List)
+            .whereType<Map>()
+            .map((e) => Product.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+    } catch (e) {
+      debugPrint('HOME products error: $e');
     }
-  } catch (e) {
-    debugPrint('HOME products error: $e');
-  }
 
-  try {
-    banners = await homeBannersService.list(audience: department);
-  } catch (e) {
-    debugPrint('HOME banners error: $e');
-  }
+    try {
+      banners = await homeBannersService.list(audience: department);
+    } catch (e) {
+      debugPrint('HOME banners error: $e');
+    }
 
-  try {
-    collections = await homeCollectionsService.list(audience: department);
-  } catch (e) {
-    debugPrint('HOME collections error: $e');
-  }
+    try {
+      collections = await homeCollectionsService.list(audience: department);
+    } catch (e) {
+      debugPrint('HOME collections error: $e');
+    }
 
-  final hero = banners
-    .where((b) => b.placement == 'hero' && b.isActive == 1)
-    .toList()
-    ..sort((a, b) => a.id.compareTo(b.id));
+    final hero = banners
+      .where((b) => b.placement == 'hero' && b.isActive == 1)
+      .toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
 
-  final secondary = banners
-      .where((b) => b.placement == 'secondary' && b.isActive == 1)
-      .cast<HomeBanner?>()
-      .firstWhere((_) => true, orElse: () => null);
+    final secondary = banners
+        .where((b) => b.placement == 'secondary' && b.isActive == 1)
+        .cast<HomeBanner?>()
+        .firstWhere((_) => true, orElse: () => null);
 
-  final homeCollections = collections
-    .where((c) => c.showOnHome == 1 && c.isActive == 1)
-    .toList()
-    ..sort((a, b) => a.id.compareTo(b.id));
+    final homeCollections = collections
+      .where((c) => c.showOnHome == 1 && c.isActive == 1)
+      .toList()
+      ..sort((a, b) => a.id.compareTo(b.id));
 
-  if (homeCollections.isNotEmpty) {
-    for (final collection in homeCollections) {
-      try {
-        final items = await homeCollectionsService.products(collection.id);
-        collectionProducts[collection.id] = items;
-      } catch (e) {
-        debugPrint('HOME collection products error [${collection.id}]: $e');
-        collectionProducts[collection.id] = [];
+    if (homeCollections.isNotEmpty) {
+      for (final collection in homeCollections) {
+        try {
+          final items = await homeCollectionsService.products(collection.id);
+          collectionProducts[collection.id] = items;
+        } catch (e) {
+          debugPrint('HOME collection products error [${collection.id}]: $e');
+          collectionProducts[collection.id] = [];
+        }
       }
     }
-  }
 
-  try {
-    await _setupSecondaryVideo(secondary);
-  } catch (e) {
-    debugPrint('HOME secondary video error: $e');
-  }
+    if (_isStaleHomeLoad(requestId, department)) return;
 
-  if (!mounted) return;
+    VideoPlayerController? secondaryController;
+    try {
+      secondaryController = await _buildSecondaryVideoController(secondary);
+    } catch (e) {
+      debugPrint('HOME secondary video error: $e');
+    }
 
-  setState(() {
-    _categories = loadedCategories;
-    _products = loadedProducts;
-    _heroBanners = hero;
-    _secondaryBanner = secondary;
-    _homeCollections = homeCollections;
-    _collectionProducts
-      ..clear()
-      ..addAll(collectionProducts);
-    _loading = false;
-  });
-
-  categoryCatalogNotifier.value = loadedCategories;
-  productCatalogNotifier.value = loadedProducts;
-  homeBannersNotifier.value = banners;
-  homeCollectionsNotifier.value = collections;
-
-  _startAutoScroll();
-}
-
-  Future<void> _setupSecondaryVideo(HomeBanner? banner) async {
-    await _secondaryVideoController?.dispose();
-    _secondaryVideoController = null;
-
-    if (banner == null ||
-        banner.mediaType != 'video' ||
-        banner.mediaUrl.isEmpty) {
+    if (_isStaleHomeLoad(requestId, department)) {
+      await secondaryController?.dispose();
       return;
     }
 
-    final videoUrl = banner.mediaUrl
-    .replaceAll('http://localhost:5000', 'http://10.0.2.2:5000')
-    .replaceAll('http://127.0.0.1:5000', 'http://10.0.2.2:5000');
+    await _secondaryVideoController?.dispose();
+    _secondaryVideoController = secondaryController;
 
-final controller =
-    VideoPlayerController.networkUrl(Uri.parse(videoUrl));
+    setState(() {
+      _categories = loadedCategories;
+      _products = loadedProducts;
+      _heroBanners = hero;
+      _secondaryBanner = secondary;
+      _homeCollections = homeCollections;
+      _bannerIndex = 0;
+      _collectionProducts
+        ..clear()
+        ..addAll(collectionProducts);
+      _loading = false;
+    });
+
+    categoryCatalogNotifier.value = loadedCategories;
+    productCatalogNotifier.value = loadedProducts;
+    homeBannersNotifier.value = banners;
+    homeCollectionsNotifier.value = collections;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _homeLoadRequestId != requestId ||
+          !_bannerCtrl.hasClients) {
+        return;
+      }
+
+      _bannerCtrl.jumpToPage(0);
+    });
+
+    _startAutoScroll();
+  }
+
+  bool _isStaleHomeLoad(int requestId, String department) {
+    return !mounted ||
+        requestId != _homeLoadRequestId ||
+        selectedDepartmentNotifier.value != department;
+  }
+
+  Future<VideoPlayerController?> _buildSecondaryVideoController(
+    HomeBanner? banner,
+  ) async {
+    if (banner == null ||
+        banner.mediaType != 'video' ||
+        banner.mediaUrl.isEmpty) {
+      return null;
+    }
+
+    final videoUrl = banner.mediaUrl
+        .replaceAll('http://localhost:5000', 'http://10.0.2.2:5000')
+        .replaceAll('http://127.0.0.1:5000', 'http://10.0.2.2:5000');
+
+    final controller = VideoPlayerController.networkUrl(Uri.parse(videoUrl));
     await controller.initialize();
     await controller.setLooping(true);
     await controller.setVolume(0);
     await controller.play();
-    _secondaryVideoController = controller;
+    return controller;
   }
 
   void _startAutoScroll() {
@@ -284,6 +311,13 @@ final controller =
     return Scaffold(
       drawer: const DrippyDrawer(),
       backgroundColor: DrippyColors.pageBackground,
+      floatingActionButton: FloatingActionButton(
+        backgroundColor: DrippyColors.buttonPrimary,
+        foregroundColor: DrippyColors.buttonPrimaryText,
+        tooltip: 'Cart',
+        onPressed: () => Navigator.pushNamed(context, '/cart'),
+        child: const Icon(Icons.shopping_bag_outlined),
+      ),
       body: Column(
         children: [
           if (_showAppBar)

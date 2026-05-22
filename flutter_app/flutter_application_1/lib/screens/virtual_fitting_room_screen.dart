@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../app_theme.dart';
 import '../models/product.dart';
+import '../utils/media_url.dart';
 import '../widgets/drippy_drawer.dart';
 import '../widgets/drippy_header.dart';
 import '../widgets/drippy_image.dart';
@@ -28,6 +29,8 @@ class _VirtualFittingRoomScreenState extends State<VirtualFittingRoomScreen> {
   bool _isTryingOn = false;
   String _tryOnMessage = '';
   String _resultImageUrl = '';
+  final DraggableScrollableController _sheetController =
+      DraggableScrollableController();
 
 
 
@@ -66,29 +69,12 @@ if (_autoStartOnOpen && initialProduct != null) {
   void _applyInitialProduct(Product? product) {
     if (product == null) return;
 
-    final kind = _detectProductKind(product);
-
-    if (kind == _ProductKind.top) {
-      _selectedTop = product;
-      _selectedOnePiece = null;
-      return;
-    }
-
-    if (kind == _ProductKind.bottom) {
-      _selectedBottom = product;
-      _selectedOnePiece = null;
-      return;
-    }
-
-    if (kind == _ProductKind.onePiece) {
-      _selectedTop = null;
-      _selectedBottom = null;
-      _selectedOnePiece = product;
-    }
+    _applyProductSelection(product, allowToggle: false);
   }
 
   void _selectProduct(Product product) {
     final kind = _detectProductKind(product);
+    final isSelected = _isProductSelected(product);
 
     if (kind == _ProductKind.unknown) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -104,27 +90,67 @@ if (_autoStartOnOpen && initialProduct != null) {
     }
 
     setState(() {
-     _resultImageUrl = '';  
-
-
-      if (kind == _ProductKind.top) {
-        _selectedTop = product;
-        _selectedOnePiece = null;
+      if (isSelected) {
+        _clearProductSelection(product);
         return;
       }
 
-      if (kind == _ProductKind.bottom) {
-        _selectedBottom = product;
-        _selectedOnePiece = null;
-        return;
-      }
-
-      if (kind == _ProductKind.onePiece) {
-        _selectedTop = null;
-        _selectedBottom = null;
-        _selectedOnePiece = product;
-      }
+      _applyProductSelection(product, allowToggle: true);
     });
+  }
+
+  bool _isProductSelected(Product product) {
+    return (_selectedTop?.id == product.id) ||
+        (_selectedBottom?.id == product.id) ||
+        (_selectedOnePiece?.id == product.id);
+  }
+
+  void _clearProductSelection(Product product) {
+    if (_selectedTop?.id == product.id) {
+      _selectedTop = null;
+    }
+
+    if (_selectedBottom?.id == product.id) {
+      _selectedBottom = null;
+    }
+
+    if (_selectedOnePiece?.id == product.id) {
+      _selectedOnePiece = null;
+    }
+  }
+
+  void _applyProductSelection(
+    Product product, {
+    required bool allowToggle,
+  }) {
+    final kind = _detectProductKind(product);
+
+    if (kind == _ProductKind.top) {
+      final isSameSelected = _selectedTop?.id == product.id;
+      _selectedTop = allowToggle && isSameSelected ? null : product;
+      _selectedOnePiece = null;
+      return;
+    }
+
+    if (kind == _ProductKind.bottom) {
+      final isSameSelected = _selectedBottom?.id == product.id;
+      _selectedBottom = allowToggle && isSameSelected ? null : product;
+      _selectedOnePiece = null;
+      return;
+    }
+
+    if (kind == _ProductKind.onePiece) {
+      final isSameSelected = _selectedOnePiece?.id == product.id;
+
+      if (allowToggle && isSameSelected) {
+        _selectedOnePiece = null;
+        return;
+      }
+
+      _selectedTop = null;
+      _selectedBottom = null;
+      _selectedOnePiece = product;
+    }
   }
 
   bool get _hasSelectedLook {
@@ -190,6 +216,18 @@ if (_autoStartOnOpen && initialProduct != null) {
     return;
   }
 
+  final previousResultImageUrl = _resultImageUrl.trim().isNotEmpty
+      ? _resultImageUrl.trim()
+      : latestVfrResultImageUrlNotifier.value.trim();
+
+  if (_sheetController.isAttached) {
+    await _sheetController.animateTo(
+      0.12,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
   setState(() {
     _isTryingOn = true;
     _resultImageUrl = '';
@@ -199,6 +237,8 @@ if (_autoStartOnOpen && initialProduct != null) {
             ? 'Creating your full outfit...'
             : 'Trying your selected product on...';
   });
+
+  await clearLatestVfrResultImageUrl();
 
   try {
     final res = await vfrService.tryOn(
@@ -213,11 +253,26 @@ if (_autoStartOnOpen && initialProduct != null) {
 
     if (res['success'] == true &&
         (res['resultImageUrl'] ?? '').toString().trim().isNotEmpty) {
+      final nextResultImageUrl = res['resultImageUrl'].toString().trim();
+      await saveLatestVfrResultImageUrl(nextResultImageUrl);
+
+      if (!mounted) return;
+
       setState(() {
-        _resultImageUrl = res['resultImageUrl'].toString().trim();
+        _resultImageUrl = nextResultImageUrl;
         _tryOnMessage = '';
       });
     } else {
+      if (previousResultImageUrl.isNotEmpty) {
+        await saveLatestVfrResultImageUrl(previousResultImageUrl);
+
+        if (!mounted) return;
+
+        setState(() {
+          _resultImageUrl = previousResultImageUrl;
+        });
+      }
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: DrippyColors.midnightBlack,
@@ -229,6 +284,16 @@ if (_autoStartOnOpen && initialProduct != null) {
       );
     }
   } catch (e) {
+    if (previousResultImageUrl.isNotEmpty) {
+      await saveLatestVfrResultImageUrl(previousResultImageUrl);
+
+      if (!mounted) return;
+
+      setState(() {
+        _resultImageUrl = previousResultImageUrl;
+      });
+    }
+
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -428,6 +493,7 @@ if (_autoStartOnOpen && initialProduct != null) {
           ),
         ),
         DraggableScrollableSheet(
+          controller: _sheetController,
           initialChildSize: showEmptyState ? 0.15 : 0.12,
           minChildSize: showEmptyState ? 0.15 : 0.12,
           maxChildSize: showEmptyState ? 0.30 : 0.72,
@@ -604,10 +670,7 @@ if (_autoStartOnOpen && initialProduct != null) {
 
   Widget _wishlistCard(Product product) {
     final kind = _detectProductKind(product);
-
-    final isSelected = (_selectedTop?.id == product.id) ||
-        (_selectedBottom?.id == product.id) ||
-        (_selectedOnePiece?.id == product.id);
+    final isSelected = _isProductSelected(product);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -714,120 +777,146 @@ if (_autoStartOnOpen && initialProduct != null) {
 Widget _fittingStageCard() {
   final processedPath = currentUserProcessedBodyPhotoNotifier.value.trim();
   final originalPath = currentUserBodyPhotoNotifier.value.trim();
-
-  final bool hasResult = _resultImageUrl.trim().isNotEmpty;
   final bool hasProcessed = processedPath.isNotEmpty;
   final bool hasOriginal = originalPath.isNotEmpty;
 
-  return Container(
-    width: double.infinity,
-    decoration: BoxDecoration(
-      color: DrippyColors.pageBackground,
-      borderRadius: BorderRadius.circular(22),
-    ),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: Container(
-              color: DrippyColors.pageBackground,
-            ),
-          ),
-          if (hasResult)
-            Positioned(
-              top: 25,
-              left: 8,
-              right: 8,
-              bottom: 110,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: drippyImage(
-                  _resultImageUrl,
-                  fit: BoxFit.contain,
+  return ValueListenableBuilder<String>(
+    valueListenable: latestVfrResultImageUrlNotifier,
+    builder: (context, persistedResultImageUrl, _) {
+      final effectiveResultImageUrl = _resultImageUrl.trim().isNotEmpty
+          ? _resultImageUrl.trim()
+          : persistedResultImageUrl.trim();
+      final resultImageUrl = resolveMediaUrl(effectiveResultImageUrl);
+      final bool hasResult = effectiveResultImageUrl.isNotEmpty;
+
+      return Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: DrippyColors.pageBackground,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(22),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: Container(
+                  color: DrippyColors.pageBackground,
                 ),
               ),
-            )
-          else if (hasProcessed)
-            Positioned(
-              top: 25,
-              left: 8,
-              right: 8,
-              bottom: 110,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: Image.file(
-                  File(processedPath),
-                  fit: BoxFit.contain,
-                ),
-              ),
-            )
-          else if (hasOriginal)
-            Positioned(
-              top: 25,
-              left: 8,
-              right: 8,
-              bottom: 110,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: Image.file(
-                  File(originalPath),
-                  fit: BoxFit.contain,
-                ),
-              ),
-            )
-          else
-            const Center(
-              child: Icon(
-                Icons.accessibility_new_rounded,
-                size: 82,
-                color: DrippyColors.textPrimary,
-              ),
-            ),
-          if (_isTryingOn)
-            Positioned(
-              left: 20,
-              right: 20,
-              bottom: 130,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                decoration: BoxDecoration(
-                  color: DrippyColors.cardBackground.withOpacity(0.96),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: DrippyColors.borderSoft),
-                ),
-                child: Row(
-                  children: [
-                    const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+              if (hasResult)
+                Positioned(
+                  top: 25,
+                  left: 8,
+                  right: 8,
+                  bottom: 110,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Image.network(
+                      resultImageUrl,
+                      key: ValueKey(resultImageUrl),
+                      fit: BoxFit.contain,
+                      width: double.infinity,
+                      errorBuilder: (context, error, stackTrace) {
+                        return const Center(
+                          child: Icon(
+                            Icons.broken_image_outlined,
+                            size: 40,
+                            color: Colors.grey,
+                          ),
+                        );
+                      },
+                      loadingBuilder: (context, child, progress) {
+                        if (progress == null) return child;
+                        return const Center(
+                          child: CircularProgressIndicator(),
+                        );
+                      },
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        _tryOnMessage.isEmpty
-                            ? 'Please wait while we generate your try-on result...'
-                            : _tryOnMessage,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          height: 1.45,
-                          color: DrippyColors.textPrimary,
-                          fontWeight: FontWeight.w500,
+                  ),
+                )
+              else if (hasProcessed)
+                Positioned(
+                  top: 25,
+                  left: 8,
+                  right: 8,
+                  bottom: 110,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Image.file(
+                      File(processedPath),
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                )
+              else if (hasOriginal)
+                Positioned(
+                  top: 25,
+                  left: 8,
+                  right: 8,
+                  bottom: 110,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Image.file(
+                      File(originalPath),
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                )
+              else
+                const Center(
+                  child: Icon(
+                    Icons.accessibility_new_rounded,
+                    size: 82,
+                    color: DrippyColors.textPrimary,
+                  ),
+                ),
+              if (_isTryingOn)
+                Positioned(
+                  left: 20,
+                  right: 20,
+                  bottom: 130,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DrippyColors.cardBackground.withOpacity(0.96),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: DrippyColors.borderSoft),
+                    ),
+                    child: Row(
+                      children: [
+                        const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
                         ),
-                      ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _tryOnMessage.isEmpty
+                                ? 'Please wait while we generate your try-on result...'
+                                : _tryOnMessage,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              height: 1.45,
+                              color: DrippyColors.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-        ],
-      ),
-    ),
+            ],
+          ),
+        ),
+      );
+    },
   );
 }
 

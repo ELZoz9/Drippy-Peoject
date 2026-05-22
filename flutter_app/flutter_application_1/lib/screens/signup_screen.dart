@@ -1,9 +1,11 @@
-import 'package:country_picker/country_picker.dart';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
-import 'package:intl_phone_field/countries.dart' as phone_countries;
+import 'package:http/http.dart' as http;
 
 import '../app_state.dart';
 import '../app_theme.dart';
+import '../models/country_option.dart';
 import '../utils/validators.dart';
 import 'complete_vfr_screen.dart';
 import 'login_screen.dart';
@@ -35,17 +37,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
   String? _error;
 
   String _gender = 'prefer_not_to_say';
-  Country _selectedCountry = Country(
-    phoneCode: '20',
-    countryCode: 'EG',
-    e164Sc: 0,
-    geographic: true,
-    level: 1,
+  CountryOption _selectedCountry = const CountryOption(
     name: 'Egypt',
-    example: '1001234567',
-    displayName: 'Egypt',
-    displayNameNoCountryCode: 'Egypt',
-    e164Key: '20-EG-0',
+    code: 'EG',
+    flag: '\u{1F1EA}\u{1F1EC}',
+    dialCode: '+20',
   );
 
   String _phoneCountryCode = '+20';
@@ -75,18 +71,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
   }
 
   @override
-  void initState() {
-    super.initState();
-
-    final egyptPhone = phone_countries.countries.firstWhere(
-      (c) => c.code == 'EG',
-      orElse: () => phone_countries.countries.first,
-    );
-
-    _phoneCountryCode = '+${egyptPhone.dialCode}';
-  }
-
-  @override
   void dispose() {
     _first.dispose();
     _last.dispose();
@@ -97,30 +81,186 @@ class _SignUpScreenState extends State<SignUpScreen> {
     super.dispose();
   }
 
+  Future<List<CountryOption>> _fetchCountries() async {
+    final uri = Uri.https(
+      'restcountries.com',
+      '/v3.1/all',
+      {'fields': 'name,cca2,idd,flag'},
+    );
+    final response = await http.get(uri);
+
+    if (response.statusCode != 200) {
+      throw Exception('Countries request failed');
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! List) {
+      throw Exception('Invalid countries response');
+    }
+
+    final countries = decoded
+        .whereType<Map>()
+        .map((e) => CountryOption.fromJson(Map<String, dynamic>.from(e)))
+        .where((country) => country.name.isNotEmpty && country.code.isNotEmpty)
+        .toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+
+    return countries;
+  }
+
+  void _selectCountry(CountryOption country) {
+    setState(() {
+      _selectedCountry = country;
+      _phoneCountryCode = country.dialCode;
+    });
+  }
+
   void _pickCountry() {
-    showCountryPicker(
+    Future<List<CountryOption>> countriesFuture = _fetchCountries();
+
+    showModalBottomSheet<void>(
       context: context,
-      showPhoneCode: false,
-      countryListTheme: CountryListThemeData(
-        borderRadius: BorderRadius.circular(12),
-        inputDecoration: const InputDecoration(
-          hintText: 'Search country',
-          prefixIcon: Icon(Icons.search),
-          border: OutlineInputBorder(),
-        ),
-      ),
-      onSelect: (country) {
-        setState(() {
-          _selectedCountry = country;
+      isScrollControlled: true,
+      backgroundColor: DrippyColors.pageBackground,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return SafeArea(
+              child: SizedBox(
+                height: MediaQuery.sizeOf(context).height * 0.72,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 8, 8),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'SELECT COUNTRY',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.8,
+                                color: DrippyColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(sheetContext),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1, color: DrippyColors.borderSoft),
+                    Expanded(
+                      child: FutureBuilder<List<CountryOption>>(
+                        future: countriesFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Center(
+                              child: CircularProgressIndicator(),
+                            );
+                          }
 
-          final matchedPhoneCountry = phone_countries.countries.where(
-            (c) => c.code == country.countryCode,
-          );
+                          if (snapshot.hasError) {
+                            return Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.cloud_off_outlined,
+                                      size: 34,
+                                      color: DrippyColors.deepSlateGray,
+                                    ),
+                                    const SizedBox(height: 12),
+                                    const Text(
+                                      'Could not load countries.',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: DrippyColors.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const Text(
+                                      'Check your internet connection and try again.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: DrippyColors.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    OutlinedButton(
+                                      onPressed: () {
+                                        setSheetState(() {
+                                          countriesFuture = _fetchCountries();
+                                        });
+                                      },
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }
 
-          if (matchedPhoneCountry.isNotEmpty) {
-            _phoneCountryCode = '+${matchedPhoneCountry.first.dialCode}';
-          }
-        });
+                          final countries = snapshot.data ?? [];
+                          if (countries.isEmpty) {
+                            return const Center(
+                              child: Text(
+                                'No countries found.',
+                                style: TextStyle(
+                                  color: DrippyColors.textPrimary,
+                                ),
+                              ),
+                            );
+                          }
+
+                          return ListView.builder(
+                            itemCount: countries.length,
+                            itemBuilder: (context, index) {
+                              final country = countries[index];
+                              final selected =
+                                  country.code == _selectedCountry.code;
+
+                              return ListTile(
+                                leading: Text(
+                                  country.flag.isEmpty ? '-' : country.flag,
+                                  style: const TextStyle(fontSize: 22),
+                                ),
+                                title: Text(
+                                  country.name,
+                                  style: const TextStyle(
+                                    color: DrippyColors.textPrimary,
+                                  ),
+                                ),
+                                subtitle: country.dialCode.isEmpty
+                                    ? null
+                                    : Text(country.dialCode),
+                                trailing: selected
+                                    ? const Icon(
+                                        Icons.check,
+                                        color: DrippyColors.textPrimary,
+                                      )
+                                    : null,
+                                onTap: () {
+                                  _selectCountry(country);
+                                  Navigator.pop(sheetContext);
+                                },
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
       },
     );
   }
@@ -255,7 +395,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           child: Row(
                             children: [
                               Text(
-                                '${_selectedCountry.flagEmoji} ${_selectedCountry.name}',
+                                '${_selectedCountry.flag} ${_selectedCountry.name}',
                                 style: const TextStyle(
                                   fontSize: 16,
                                   color: DrippyColors.textPrimary,
@@ -306,12 +446,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(
-                                    _selectedCountry.flagEmoji,
+                                    _selectedCountry.flag,
                                     style: const TextStyle(fontSize: 18),
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    _phoneCountryCode,
+                                    _phoneCountryCode.isEmpty
+                                        ? 'N/A'
+                                        : _phoneCountryCode,
                                     style: const TextStyle(
                                       fontSize: 16,
                                       color: DrippyColors.textPrimary,
@@ -442,7 +584,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                                 phone: _phone.text.trim(),
                                 phoneCountryCode: _phoneCountryCode,
                                 gender: backendGender,
-                                countryCode: _selectedCountry.countryCode,
+                                countryCode: _selectedCountry.code,
                                 countryName: _selectedCountry.name,
                                 role: 'user',
                               );

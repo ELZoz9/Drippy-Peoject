@@ -82,6 +82,15 @@ final ValueNotifier<String> currentUserWeightNotifier =
 final ValueNotifier<String> currentUserBodyTemplateNotifier =
     ValueNotifier<String>('average');
 
+final ValueNotifier<String> currentUserUsualTopSizeNotifier =
+    ValueNotifier<String>('');
+
+final ValueNotifier<String> currentUserUsualBottomSizeNotifier =
+    ValueNotifier<String>('');
+
+final ValueNotifier<String> latestVfrResultImageUrlNotifier =
+    ValueNotifier<String>('');
+
 bool get hasCompletedMyFit {
   final hasBodyPhoto =
       currentUserProcessedBodyPhotoNotifier.value.trim().isNotEmpty ||
@@ -104,7 +113,26 @@ Map<String, dynamic> getCurrentMyFitData() {
     'height': currentUserHeightNotifier.value.trim(),
     'weight': currentUserWeightNotifier.value.trim(),
     'template': currentUserBodyTemplateNotifier.value.trim(),
+    'usualTopSize': currentUserUsualTopSizeNotifier.value.trim(),
+    'usualBottomSize': currentUserUsualBottomSizeNotifier.value.trim(),
   };
+}
+
+Future<void> saveLatestVfrResultImageUrl(String url) async {
+  latestVfrResultImageUrlNotifier.value = url.trim();
+
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString(
+    'latest_vfr_result_image_url',
+    latestVfrResultImageUrlNotifier.value,
+  );
+}
+
+Future<void> clearLatestVfrResultImageUrl() async {
+  latestVfrResultImageUrlNotifier.value = '';
+
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove('latest_vfr_result_image_url');
 }
 
 Future<void> saveCurrentMyFitData({
@@ -114,6 +142,8 @@ Future<void> saveCurrentMyFitData({
   String? height,
   String? weight,
   String? template,
+  String? usualTopSize,
+  String? usualBottomSize,
 }) async {
   if (facePhoto != null) {
     currentUserFacePhotoNotifier.value = facePhoto.trim();
@@ -137,6 +167,14 @@ Future<void> saveCurrentMyFitData({
 
   if (template != null && template.trim().isNotEmpty) {
     currentUserBodyTemplateNotifier.value = template.trim();
+  }
+
+  if (usualTopSize != null) {
+    currentUserUsualTopSizeNotifier.value = usualTopSize.trim();
+  }
+
+  if (usualBottomSize != null) {
+    currentUserUsualBottomSizeNotifier.value = usualBottomSize.trim();
   }
 
   final prefs = await SharedPreferences.getInstance();
@@ -164,6 +202,14 @@ Future<void> saveCurrentMyFitData({
     'myfit_template',
     currentUserBodyTemplateNotifier.value,
   );
+  await prefs.setString(
+    'myfit_usual_top_size',
+    currentUserUsualTopSizeNotifier.value,
+  );
+  await prefs.setString(
+    'myfit_usual_bottom_size',
+    currentUserUsualBottomSizeNotifier.value,
+  );
 }
 
 Future<void> loadSavedMyFitProfile() async {
@@ -186,6 +232,15 @@ Future<void> loadSavedMyFitProfile() async {
 
   currentUserBodyTemplateNotifier.value =
       prefs.getString('myfit_template') ?? 'average';
+
+  currentUserUsualTopSizeNotifier.value =
+      prefs.getString('myfit_usual_top_size') ?? '';
+
+  currentUserUsualBottomSizeNotifier.value =
+      prefs.getString('myfit_usual_bottom_size') ?? '';
+
+  latestVfrResultImageUrlNotifier.value =
+      prefs.getString('latest_vfr_result_image_url') ?? '';
 }
 
 Future<void> clearMyFitState() async {
@@ -195,6 +250,9 @@ Future<void> clearMyFitState() async {
   currentUserHeightNotifier.value = '';
   currentUserWeightNotifier.value = '';
   currentUserBodyTemplateNotifier.value = 'average';
+  currentUserUsualTopSizeNotifier.value = '';
+  currentUserUsualBottomSizeNotifier.value = '';
+  latestVfrResultImageUrlNotifier.value = '';
 
   final prefs = await SharedPreferences.getInstance();
   await prefs.remove('myfit_face_photo');
@@ -203,6 +261,9 @@ Future<void> clearMyFitState() async {
   await prefs.remove('myfit_height');
   await prefs.remove('myfit_weight');
   await prefs.remove('myfit_template');
+  await prefs.remove('myfit_usual_top_size');
+  await prefs.remove('myfit_usual_bottom_size');
+  await prefs.remove('latest_vfr_result_image_url');
 }
 
 /// =========================

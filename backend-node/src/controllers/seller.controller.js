@@ -1,5 +1,209 @@
 const { get } = require('../app');
 const pool = require('../config/db');
+const path = require('path');
+const { normalizeProductImageForDisplay } = require('../services/product_image_normalizer.service');
+
+function normalizeOptionalText(value) {
+  if (value === undefined || value === null) return null;
+
+  const normalized = String(value).trim();
+  return normalized ? normalized : null;
+}
+
+function normalizeNullableNumber(value) {
+  if (value === undefined || value === null || value === '') return null;
+
+  if (typeof value === 'string' && value.trim() === '') return null;
+
+  const normalized = Number(value);
+  if (!Number.isFinite(normalized)) {
+    throw new Error(`Invalid numeric value: ${value}`);
+  }
+
+  return normalized;
+}
+
+function mapSizeChartRow(row) {
+  return {
+    id: row.id,
+    productId: row.product_id,
+    size_label: row.size_label,
+    chest_cm: row.chest_cm !== null ? Number(row.chest_cm) : null,
+    waist_cm: row.waist_cm !== null ? Number(row.waist_cm) : null,
+    hip_cm: row.hip_cm !== null ? Number(row.hip_cm) : null,
+    shoulder_cm: row.shoulder_cm !== null ? Number(row.shoulder_cm) : null,
+    sleeve_cm: row.sleeve_cm !== null ? Number(row.sleeve_cm) : null,
+    length_cm: row.length_cm !== null ? Number(row.length_cm) : null,
+    inseam_cm: row.inseam_cm !== null ? Number(row.inseam_cm) : null,
+    sort_order: Number(row.sort_order || 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    measurements: row.measurements || [],
+  };
+}
+
+function mapSizeChartMeasurement(row) {
+  return {
+    id: row.id,
+    sizeChartRowId: row.size_chart_row_id,
+    measurement_key: row.measurement_key,
+    measurement_label: row.measurement_label,
+    value_cm: row.value_cm !== null ? Number(row.value_cm) : null,
+    sort_order: Number(row.sort_order || 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function normalizeSizeChartMeasurements(measurements, rowIndex) {
+  if (measurements === undefined || measurements === null) return [];
+
+  if (!Array.isArray(measurements)) {
+    throw new Error(`measurements must be an array for row ${rowIndex + 1}`);
+  }
+
+  return measurements.map((measurement, index) => {
+    const current = measurement || {};
+    const measurementKey = normalizeOptionalText(current.measurement_key);
+
+    if (!measurementKey) {
+      throw new Error(
+        `measurement_key is required for row ${rowIndex + 1}, measurement ${index + 1}`
+      );
+    }
+
+    const sortOrder =
+      current.sort_order === undefined ||
+      current.sort_order === null ||
+      current.sort_order === ''
+        ? index
+        : Number(current.sort_order);
+
+    if (!Number.isFinite(sortOrder)) {
+      throw new Error(
+        `measurement sort_order must be numeric for row ${rowIndex + 1}, measurement ${index + 1}`
+      );
+    }
+
+    return {
+      measurement_key: measurementKey,
+      measurement_label:
+        normalizeOptionalText(current.measurement_label) || measurementKey,
+      value_cm: normalizeNullableNumber(current.value_cm),
+      sort_order: sortOrder,
+    };
+  });
+}
+
+function normalizeSizeChartRows(rows) {
+  if (!Array.isArray(rows)) {
+    throw new Error('rows must be an array');
+  }
+
+  return rows.map((row, index) => {
+    const current = row || {};
+    const sizeLabel = normalizeOptionalText(current.size_label);
+
+    if (!sizeLabel) {
+      throw new Error(`size_label is required for row ${index + 1}`);
+    }
+
+    const sortOrder =
+      current.sort_order === undefined ||
+      current.sort_order === null ||
+      current.sort_order === ''
+        ? index
+        : Number(current.sort_order);
+
+    if (!Number.isFinite(sortOrder)) {
+      throw new Error(`sort_order must be numeric for row ${index + 1}`);
+    }
+
+    return {
+      size_label: sizeLabel,
+      chest_cm: normalizeNullableNumber(current.chest_cm),
+      waist_cm: normalizeNullableNumber(current.waist_cm),
+      hip_cm: normalizeNullableNumber(current.hip_cm),
+      shoulder_cm: normalizeNullableNumber(current.shoulder_cm),
+      sleeve_cm: normalizeNullableNumber(current.sleeve_cm),
+      length_cm: normalizeNullableNumber(current.length_cm),
+      inseam_cm: normalizeNullableNumber(current.inseam_cm),
+      sort_order: sortOrder,
+      measurements: normalizeSizeChartMeasurements(current.measurements, index),
+    };
+  });
+}
+
+async function getOwnedProductId(productId, sellerId) {
+  const [rows] = await pool.query(
+    `SELECT id FROM products WHERE id = ? AND seller_id = ? LIMIT 1`,
+    [productId, sellerId]
+  );
+
+  return rows.length > 0 ? rows[0].id : null;
+}
+
+async function fetchProductSizeChartRows(productId) {
+  const [rows] = await pool.query(
+    `
+    SELECT
+      id,
+      product_id,
+      size_label,
+      chest_cm,
+      waist_cm,
+      hip_cm,
+      shoulder_cm,
+      sleeve_cm,
+      length_cm,
+      inseam_cm,
+      sort_order,
+      created_at,
+      updated_at
+    FROM product_size_chart_rows
+    WHERE product_id = ?
+    ORDER BY sort_order ASC, id ASC
+    `,
+    [productId]
+  );
+
+  if (rows.length === 0) return [];
+
+  const rowIds = rows.map((row) => row.id);
+  const [measurements] = await pool.query(
+    `
+    SELECT
+      id,
+      size_chart_row_id,
+      measurement_key,
+      measurement_label,
+      value_cm,
+      sort_order,
+      created_at,
+      updated_at
+    FROM product_size_chart_measurements
+    WHERE size_chart_row_id IN (?)
+    ORDER BY sort_order ASC, id ASC
+    `,
+    [rowIds]
+  );
+
+  const measurementsByRowId = new Map();
+
+  measurements.forEach((measurement) => {
+    const rowId = measurement.size_chart_row_id;
+    const current = measurementsByRowId.get(rowId) || [];
+    current.push(mapSizeChartMeasurement(measurement));
+    measurementsByRowId.set(rowId, current);
+  });
+
+  return rows.map((row) =>
+    mapSizeChartRow({
+      ...row,
+      measurements: measurementsByRowId.get(row.id) || [],
+    })
+  );
+}
 
 const getMySellerProfile = async (req, res) => {
   try {
@@ -399,6 +603,9 @@ const listMyProducts = async (req, res) => {
         p.sku,
         p.description,
         p.department,
+        p.fit_type,
+        p.product_kind,
+        p.stretch_level,
         p.category_id,
         p.brand_id,
         p.base_price,
@@ -436,6 +643,9 @@ const listMyProducts = async (req, res) => {
         p.sku,
         p.description,
         p.department,
+        p.fit_type,
+        p.product_kind,
+        p.stretch_level,
         p.category_id,
         p.brand_id,
         p.base_price,
@@ -462,6 +672,10 @@ const listMyProducts = async (req, res) => {
         sku: p.sku,
         description: p.description,
         department: p.department,
+        fitType: p.fit_type,
+        productKind: p.product_kind,
+        stretchLevel: p.stretch_level,
+        stretch_level: p.stretch_level,
         categoryId: p.category_id,
         categoryName: p.category_name,
         parentCategoryId: p.parent_category_id,
@@ -519,6 +733,9 @@ const createProduct = async (req, res) => {
       description,
       department,
       season,
+      fit_type,
+      product_kind,
+      stretch_level,
       category_id,
       base_price,
       compare_at_price,
@@ -655,6 +872,9 @@ const createProduct = async (req, res) => {
         description,
         department,
         season,
+        fit_type,
+        product_kind,
+        stretch_level,
         category_id,
         brand_id,
         base_price,
@@ -663,7 +883,7 @@ const createProduct = async (req, res) => {
         is_active,
         published_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       [
         seller.seller_id,
@@ -673,6 +893,9 @@ const createProduct = async (req, res) => {
         description || null,
         department,
         season,
+        normalizeOptionalText(fit_type),
+        normalizeOptionalText(product_kind),
+        normalizeOptionalText(stretch_level),
         Number(category_id),
         seller.brand_id || null,
         Number(base_price),
@@ -717,6 +940,9 @@ const updateProduct = async (req, res) => {
       description,
       department,
       season,
+      fit_type,
+      product_kind,
+      stretch_level,
       category_id,
       base_price,
       compare_at_price,
@@ -854,6 +1080,9 @@ const updateProduct = async (req, res) => {
         description = COALESCE(?, description),
         department = COALESCE(?, department),
         season = COALESCE(?, season),
+        fit_type = CASE WHEN ? = 1 THEN ? ELSE fit_type END,
+        product_kind = CASE WHEN ? = 1 THEN ? ELSE product_kind END,
+        stretch_level = CASE WHEN ? = 1 THEN ? ELSE stretch_level END,
         category_id = COALESCE(?, category_id),
         base_price = COALESCE(?, base_price),
         compare_at_price = ?,
@@ -876,6 +1105,12 @@ const updateProduct = async (req, res) => {
         description || null,
         department || null,
         season || null,
+        fit_type !== undefined ? 1 : 0,
+        normalizeOptionalText(fit_type),
+        product_kind !== undefined ? 1 : 0,
+        normalizeOptionalText(product_kind),
+        stretch_level !== undefined ? 1 : 0,
+        normalizeOptionalText(stretch_level),
         category_id || null,
         base_price ? Number(base_price) : null,
         compare_at_price ? Number(compare_at_price) : null,
@@ -992,9 +1227,26 @@ const uploadProductImages = async (req, res) => {
 
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
-      const imageUrl = `/uploads/products/${file.filename}`;
+      const originalImageUrl = `/uploads/products/${file.filename}`;
+      let imageUrl = originalImageUrl;
       const imageIsMain = Number(is_main) === 1 && index === 0 ? 1 : 0;
       const imageSortOrder = Number(sort_order || 0) + index;
+
+      if (imageIsMain === 1) {
+        try {
+          const normalized = await normalizeProductImageForDisplay({
+            inputPath: file.path,
+            outputDir: path.join(__dirname, '..', '..', 'uploads', 'products', 'display'),
+            baseName: path.parse(file.filename).name,
+          });
+
+          imageUrl = `/uploads/products/display/${normalized.outputFileName}`;
+        } catch (normalizationError) {
+          console.warn(
+            `PRODUCT IMAGE NORMALIZATION WARNING [${file.filename}]: ${normalizationError.message}`
+          );
+        }
+      }
 
       const [result] = await pool.query(
         `
@@ -1239,7 +1491,7 @@ const setProductMainImage = async (req, res) => {
     }
 
     const [imageRows] = await pool.query(
-      `SELECT id FROM product_images WHERE id = ? AND product_id = ? LIMIT 1`,
+      `SELECT id, image_url FROM product_images WHERE id = ? AND product_id = ? LIMIT 1`,
       [imageId, id]
     );
 
@@ -1248,6 +1500,62 @@ const setProductMainImage = async (req, res) => {
         success: false,
         message: 'Image not found for this product',
       });
+    }
+
+    const selectedImage = imageRows[0];
+    const originalImageUrl = selectedImage.image_url || '';
+    let normalizedImageUrl = originalImageUrl;
+    let normalizationRan = false;
+    let fallbackReason = '';
+
+    console.info(
+      `SET PRODUCT MAIN IMAGE [imageId=${imageId}] original_image_url=${originalImageUrl || 'N/A'}`
+    );
+
+    if (!originalImageUrl) {
+      fallbackReason = 'missing_image_url';
+    } else if (!originalImageUrl.startsWith('/uploads/products/')) {
+      fallbackReason = 'non_local_image_url';
+    } else if (originalImageUrl.startsWith('/uploads/products/display/')) {
+      fallbackReason = 'already_normalized';
+    } else {
+      normalizationRan = true;
+
+      try {
+        const normalized = await normalizeProductImageForDisplay({
+          inputPath: path.join(__dirname, '..', '..', originalImageUrl.replace(/^\/+/, '')),
+          outputDir: path.join(__dirname, '..', '..', 'uploads', 'products', 'display'),
+          baseName: path.parse(originalImageUrl).name,
+        });
+
+        normalizedImageUrl = `/uploads/products/display/${normalized.outputFileName}`;
+
+        await pool.query(
+          `
+          UPDATE product_images
+          SET image_url = ?
+          WHERE id = ? AND product_id = ?
+          `,
+          [normalizedImageUrl, imageId, id]
+        );
+
+        console.info(
+          `SET PRODUCT MAIN IMAGE [imageId=${imageId}] normalization_ran=true processed_image_url=${normalizedImageUrl}`
+        );
+      } catch (normalizationError) {
+        fallbackReason = normalizationError.message;
+        normalizedImageUrl = originalImageUrl;
+
+        console.warn(
+          `SET PRODUCT MAIN IMAGE WARNING [imageId=${imageId}] normalization_ran=true fallback_reason=${fallbackReason}`
+        );
+      }
+    }
+
+    if (!normalizationRan) {
+      console.info(
+        `SET PRODUCT MAIN IMAGE [imageId=${imageId}] normalization_ran=false fallback_reason=${fallbackReason || 'skipped'}`
+      );
     }
 
     await pool.query(
@@ -2173,6 +2481,9 @@ const getMyProductDetails = async (req, res) => {
         p.description,
         p.department,
         p.season,
+        p.fit_type,
+        p.product_kind,
+        p.stretch_level,
         p.category_id,
         p.brand_id,
         p.base_price,
@@ -2237,6 +2548,8 @@ const getMyProductDetails = async (req, res) => {
       [id]
     );
 
+    const sizeChartRows = await fetchProductSizeChartRows(id);
+
     const totalStock = variants.reduce((sum, v) => sum + Number(v.stock || 0), 0);
     const sizes = [...new Set(variants.map((v) => v.size).filter(Boolean))];
     const colors = [...new Set(variants.map((v) => v.color).filter(Boolean))];
@@ -2252,6 +2565,12 @@ const getMyProductDetails = async (req, res) => {
         description: product.description,
         department: product.department,
         season: product.season,
+        fitType: product.fit_type,
+        productKind: product.product_kind,
+        stretchLevel: product.stretch_level,
+        fit_type: product.fit_type,
+        product_kind: product.product_kind,
+        stretch_level: product.stretch_level,
         categoryId: product.category_id,
         categoryName: product.category_name,
         parentCategoryId: product.parent_category_id,
@@ -2287,6 +2606,7 @@ const getMyProductDetails = async (req, res) => {
         createdAt: v.created_at,
         updatedAt: v.updated_at,
       })),
+      size_chart_rows: sizeChartRows,
     });
   } catch (error) {
     console.error('GET MY PRODUCT DETAILS ERROR:', error);
@@ -2295,6 +2615,168 @@ const getMyProductDetails = async (req, res) => {
       message: 'Server error while fetching seller product details',
       error: error.message,
     });
+  }
+};
+
+const getMyProductSizeChart = async (req, res) => {
+  try {
+    const seller = await _getSellerAndBrand(req.user.id);
+    const { id } = req.params;
+
+    if (!seller) {
+      return res.status(404).json({
+        success: false,
+        message: 'Seller profile not found',
+      });
+    }
+
+    const ownedProductId = await getOwnedProductId(id, seller.seller_id);
+
+    if (!ownedProductId) {
+      return res.status(404).json({
+        success: false,
+        message: 'Product not found or not owned by seller',
+      });
+    }
+
+    const rows = await fetchProductSizeChartRows(ownedProductId);
+
+    return res.json({
+      success: true,
+      productId: Number(ownedProductId),
+      size_chart_rows: rows,
+    });
+  } catch (error) {
+    console.error('GET MY PRODUCT SIZE CHART ERROR:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Server error while fetching product size chart',
+      error: error.message,
+    });
+  }
+};
+
+const replaceMyProductSizeChart = async (req, res) => {
+  const conn = await pool.getConnection();
+
+  try {
+    const seller = await _getSellerAndBrand(req.user.id);
+    const { id } = req.params;
+    const inputRows = Array.isArray(req.body) ? req.body : req.body?.rows;
+    const normalizedRows = normalizeSizeChartRows(inputRows || []);
+
+    if (!seller) {
+      return res.status(404).json({
+        success: false,
+        message: 'Seller profile not found',
+      });
+    }
+
+    const ownedProductId = await getOwnedProductId(id, seller.seller_id);
+
+    if (!ownedProductId) {
+      return res.status(404).json({
+        success: false,
+        message: 'Product not found or not owned by seller',
+      });
+    }
+
+    await conn.beginTransaction();
+
+    await conn.query(
+      `DELETE FROM product_size_chart_rows WHERE product_id = ?`,
+      [ownedProductId]
+    );
+
+    for (const row of normalizedRows) {
+      const [insertResult] = await conn.query(
+        `
+        INSERT INTO product_size_chart_rows (
+          product_id,
+          size_label,
+          chest_cm,
+          waist_cm,
+          hip_cm,
+          shoulder_cm,
+          sleeve_cm,
+          length_cm,
+          inseam_cm,
+          sort_order
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        [
+          ownedProductId,
+          row.size_label,
+          row.chest_cm,
+          row.waist_cm,
+          row.hip_cm,
+          row.shoulder_cm,
+          row.sleeve_cm,
+          row.length_cm,
+          row.inseam_cm,
+          row.sort_order,
+        ]
+      );
+
+      const sizeChartRowId = insertResult.insertId;
+
+      for (const measurement of row.measurements) {
+        await conn.query(
+          `
+          INSERT INTO product_size_chart_measurements (
+            size_chart_row_id,
+            measurement_key,
+            measurement_label,
+            value_cm,
+            sort_order
+          )
+          VALUES (?, ?, ?, ?, ?)
+          `,
+          [
+            sizeChartRowId,
+            measurement.measurement_key,
+            measurement.measurement_label,
+            measurement.value_cm,
+            measurement.sort_order,
+          ]
+        );
+      }
+    }
+
+    await conn.commit();
+
+    const rows = await fetchProductSizeChartRows(ownedProductId);
+
+    return res.json({
+      success: true,
+      message: 'Product size chart updated successfully',
+      productId: Number(ownedProductId),
+      size_chart_rows: rows,
+    });
+  } catch (error) {
+    await conn.rollback();
+
+    const isValidationError =
+      error.message &&
+      (error.message.includes('rows must be an array') ||
+        error.message.includes('measurements must be an array') ||
+        error.message.includes('size_label is required') ||
+        error.message.includes('measurement_key is required') ||
+        error.message.includes('Invalid numeric value') ||
+        error.message.includes('sort_order must be numeric') ||
+        error.message.includes('measurement sort_order must be numeric'));
+
+    console.error('REPLACE MY PRODUCT SIZE CHART ERROR:', error);
+    return res.status(isValidationError ? 400 : 500).json({
+      success: false,
+      message: isValidationError
+        ? error.message
+        : 'Server error while updating product size chart',
+      error: error.message,
+    });
+  } finally {
+    conn.release();
   }
 };
 
@@ -2612,6 +3094,8 @@ module.exports = {
   getSellerCategoriesTree,
   listMyProducts,
   getMyProductDetails,
+  getMyProductSizeChart,
+  replaceMyProductSizeChart,
   createProduct,
   updateProduct,
   deleteProduct,

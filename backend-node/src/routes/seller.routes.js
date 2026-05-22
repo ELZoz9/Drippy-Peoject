@@ -55,6 +55,20 @@ router.put(
   sellerController.updateProduct
 );
 
+router.get(
+  '/products/:id/size-chart',
+  authMiddleware,
+  requireRole('seller', 'admin'),
+  sellerController.getMyProductSizeChart
+);
+
+router.put(
+  '/products/:id/size-chart',
+  authMiddleware,
+  requireRole('seller', 'admin'),
+  sellerController.replaceMyProductSizeChart
+);
+
 router.delete(
   '/products/:id',
   authMiddleware,

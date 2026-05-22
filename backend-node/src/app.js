@@ -20,6 +20,7 @@ const brandRoutes = require('./routes/brand.routes');
 const addressRoutes = require('./routes/address.routes');
 const referralRoutes = require('./routes/referral.routes');
 const vfrRoutes = require('./routes/vfr.routes');
+const fitRoutes = require('./routes/fit.routes');
 
 const app = express();
 
@@ -80,4 +81,5 @@ app.use('/api/brands', brandRoutes);
 app.use('/api/addresses', addressRoutes);
 app.use('/api/referrals', referralRoutes);
 app.use('/api/vfr', vfrRoutes);
+app.use('/api/fit', fitRoutes);
 module.exports = app;

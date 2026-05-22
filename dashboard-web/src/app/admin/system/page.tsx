@@ -88,6 +88,69 @@ function resolveImageUrl(url?: string | null) {
   return `${uploadsBase}/${url}`;
 }
 
+function parseBannerDate(value?: string | null) {
+  if (!value) return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function toDateTimeLocalValue(value?: string | null) {
+  const parsed = parseBannerDate(value);
+  if (!parsed) return "";
+
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, "0");
+  const day = String(parsed.getDate()).padStart(2, "0");
+  const hours = String(parsed.getHours()).padStart(2, "0");
+  const minutes = String(parsed.getMinutes()).padStart(2, "0");
+
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function formatBannerDateTime(value?: string | null) {
+  const parsed = parseBannerDate(value);
+  if (!parsed) return null;
+
+  return new Intl.DateTimeFormat("en-GB", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(parsed);
+}
+
+function getBannerLifecycleState(
+  banner: Banner
+): "active" | "inactive" | "scheduled" | "expired" {
+  if (Number(banner.isActive) !== 1) return "inactive";
+
+  const now = new Date();
+  const startsAt = parseBannerDate(banner.startsAt);
+  const endsAt = parseBannerDate(banner.endsAt);
+
+  if (startsAt && startsAt.getTime() > now.getTime()) {
+    return "scheduled";
+  }
+
+  if (endsAt && endsAt.getTime() < now.getTime()) {
+    return "expired";
+  }
+
+  return "active";
+}
+
+function getBannerScheduleSummary(banner: Banner) {
+  const startsAt = formatBannerDateTime(banner.startsAt);
+  const endsAt = formatBannerDateTime(banner.endsAt);
+
+  return {
+    startsText: startsAt ? `Starts: ${startsAt}` : "Starts: immediately",
+    endsText: endsAt ? `Ends: ${endsAt}` : "Ends: No end date",
+  };
+}
+
 export default function SystemPage() {
   const [loading, setLoading] = useState(true);
 
@@ -917,6 +980,14 @@ const secondaryBanner = useMemo(() => {
   );
 }, [banners, bannerAudienceView]);
 
+const secondaryBannerState = secondaryBanner
+  ? getBannerLifecycleState(secondaryBanner)
+  : null;
+
+const secondaryBannerSchedule = secondaryBanner
+  ? getBannerScheduleSummary(secondaryBanner)
+  : null;
+
 function handleHeroDragStart(id: number) {
   setDraggingHeroId(id);
 }
@@ -1080,12 +1151,20 @@ async function saveHeroBannerOrder(nextBanners: Banner[]) {
       return "bg-green-50 text-green-700 border-green-200";
     }
 
+    if (status === "scheduled") {
+      return "bg-amber-50 text-amber-700 border-amber-200";
+    }
+
     if (status === "secondary" || status === "video") {
       return "bg-blue-50 text-blue-700 border-blue-200";
     }
 
-    if (status === "inactive") {
+    if (status === "expired") {
       return "bg-red-50 text-red-700 border-red-200";
+    }
+
+    if (status === "inactive") {
+      return "bg-neutral-100 text-neutral-700 border-neutral-300";
     }
 
     return "bg-neutral-50 text-neutral-700 border-neutral-200";
@@ -1552,6 +1631,8 @@ async function saveHeroBannerOrder(nextBanners: Banner[]) {
               ) : (
                 heroBanners.map((banner) => {
                   const editing = editingHeroBannerId === banner.id;
+                  const lifecycleState = getBannerLifecycleState(banner);
+                  const scheduleSummary = getBannerScheduleSummary(banner);
 
                   return (
                     <div
@@ -1579,11 +1660,27 @@ async function saveHeroBannerOrder(nextBanners: Banner[]) {
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <div className="truncate font-medium text-neutral-900">
-                            {banner.title}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="truncate font-medium text-neutral-900">
+                              {banner.title}
+                            </div>
+                            <Badge
+                              text={lifecycleState}
+                              tone={tone(lifecycleState)}
+                            />
+                            <Badge
+                              text={banner.audience}
+                              tone="bg-blue-50 text-blue-700 border-blue-200"
+                            />
                           </div>
                           <div className="mt-1 text-xs text-neutral-500">
                             {banner.collectionName || "No collection linked"}
+                          </div>
+                          <div className="mt-1 text-[11px] text-neutral-400">
+                            {scheduleSummary.startsText}
+                          </div>
+                          <div className="text-[11px] text-neutral-400">
+                            {scheduleSummary.endsText}
                           </div>
                         </div>
 
@@ -1659,6 +1756,53 @@ async function saveHeroBannerOrder(nextBanners: Banner[]) {
                               <option value="1">Active</option>
                               <option value="0">Inactive</option>
                             </select>
+                          </Field>
+
+                          <Field label="Audience">
+                            <select
+                              value={banner.audience}
+                              onChange={(e) =>
+                                setBannerField(
+                                  banner.id,
+                                  "audience",
+                                  e.target.value as "women" | "men"
+                                )
+                              }
+                              className="w-full rounded-2xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-black"
+                            >
+                              <option value="women">Women</option>
+                              <option value="men">Men</option>
+                            </select>
+                          </Field>
+
+                          <Field label="Starts At">
+                            <input
+                              value={toDateTimeLocalValue(banner.startsAt)}
+                              onChange={(e) =>
+                                setBannerField(
+                                  banner.id,
+                                  "startsAt",
+                                  e.target.value || null
+                                )
+                              }
+                              type="datetime-local"
+                              className="w-full rounded-2xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-black"
+                            />
+                          </Field>
+
+                          <Field label="Ends At">
+                            <input
+                              value={toDateTimeLocalValue(banner.endsAt)}
+                              onChange={(e) =>
+                                setBannerField(
+                                  banner.id,
+                                  "endsAt",
+                                  e.target.value || null
+                                )
+                              }
+                              type="datetime-local"
+                              className="w-full rounded-2xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-black"
+                            />
                           </Field>
 
                           <Field label="Replace Image">
@@ -1846,33 +1990,32 @@ async function saveHeroBannerOrder(nextBanners: Banner[]) {
               <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="font-medium text-neutral-900">
-                      {secondaryBanner.internalName || secondaryBanner.title}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="font-medium text-neutral-900">
+                        {secondaryBanner.internalName || secondaryBanner.title}
+                      </div>
+                      <Badge
+                        text={secondaryBannerState || "inactive"}
+                        tone={tone(secondaryBannerState || "inactive")}
+                      />
+                      <Badge
+                        text={secondaryBanner.audience}
+                        tone="bg-blue-50 text-blue-700 border-blue-200"
+                      />
                     </div>
                     <div className="mt-1 text-xs text-neutral-500">
                       {secondaryBanner.collectionName || "No collection linked"}
                     </div>
+                    <div className="mt-1 text-[11px] text-neutral-400">
+                      {secondaryBannerSchedule?.startsText}
+                    </div>
+                    <div className="text-[11px] text-neutral-400">
+                      {secondaryBannerSchedule?.endsText}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <Badge
-                      text={Number(secondaryBanner.isActive) === 1 ? "active" : "inactive"}
-                      tone={
-                        Number(secondaryBanner.isActive) === 1
-                          ? "bg-green-50 text-green-700 border-green-200"
-                          : "bg-red-50 text-red-700 border-red-200"
-                      }
-                    />
                     <div className="flex items-center gap-2">
-  <Badge
-    text={Number(secondaryBanner.isActive) === 1 ? "active" : "inactive"}
-    tone={
-      Number(secondaryBanner.isActive) === 1
-        ? "bg-green-50 text-green-700 border-green-200"
-        : "bg-red-50 text-red-700 border-red-200"
-    }
-  />
-
   <button
     type="button"
     onClick={() =>
@@ -1961,6 +2104,53 @@ async function saveHeroBannerOrder(nextBanners: Banner[]) {
                         <option value="1">Active</option>
                         <option value="0">Inactive</option>
                       </select>
+                    </Field>
+
+                    <Field label="Audience">
+                      <select
+                        value={secondaryBanner.audience}
+                        onChange={(e) =>
+                          setBannerField(
+                            secondaryBanner.id,
+                            "audience",
+                            e.target.value as "women" | "men"
+                          )
+                        }
+                        className="w-full rounded-2xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-black"
+                      >
+                        <option value="women">Women</option>
+                        <option value="men">Men</option>
+                      </select>
+                    </Field>
+
+                    <Field label="Starts At">
+                      <input
+                        value={toDateTimeLocalValue(secondaryBanner.startsAt)}
+                        onChange={(e) =>
+                          setBannerField(
+                            secondaryBanner.id,
+                            "startsAt",
+                            e.target.value || null
+                          )
+                        }
+                        type="datetime-local"
+                        className="w-full rounded-2xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-black"
+                      />
+                    </Field>
+
+                    <Field label="Ends At">
+                      <input
+                        value={toDateTimeLocalValue(secondaryBanner.endsAt)}
+                        onChange={(e) =>
+                          setBannerField(
+                            secondaryBanner.id,
+                            "endsAt",
+                            e.target.value || null
+                          )
+                        }
+                        type="datetime-local"
+                        className="w-full rounded-2xl border border-neutral-300 px-4 py-3 text-sm outline-none focus:border-black"
+                      />
                     </Field>
 
                     <Field label="Replace Video">

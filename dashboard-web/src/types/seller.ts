@@ -35,6 +35,12 @@ export type SellerProduct = {
   description?: string | null;
   department?: string | null;
   season?: string | null;
+  fitType?: string | null;
+  fit_type?: string | null;
+  productKind?: string | null;
+  product_kind?: string | null;
+  stretchLevel?: string | null;
+  stretch_level?: string | null;
   categoryId?: number | null;
   categoryName?: string | null;
   parentCategoryId?: number | null;
@@ -75,10 +81,39 @@ export type SellerVariant = {
   updatedAt?: string;
 };
 
+export type SellerSizeChartMeasurement = {
+  id?: number;
+  sizeChartRowId?: number;
+  measurement_key: string;
+  measurement_label: string;
+  value_cm?: number | null;
+  sort_order: number;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type SellerSizeChartRow = {
+  id?: number;
+  productId?: number;
+  size_label: string;
+  chest_cm?: number | null;
+  waist_cm?: number | null;
+  hip_cm?: number | null;
+  shoulder_cm?: number | null;
+  sleeve_cm?: number | null;
+  length_cm?: number | null;
+  inseam_cm?: number | null;
+  sort_order: number;
+  measurements: SellerSizeChartMeasurement[];
+  createdAt?: string;
+  updatedAt?: string;
+};
+
 export type SellerProductDetailsResponse = {
   product: SellerProduct;
   images: SellerProductImage[];
   variants: SellerVariant[];
+  size_chart_rows?: SellerSizeChartRow[];
 };
 
 export type SellerOrder = {

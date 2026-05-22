@@ -28,12 +28,6 @@ class VfrService {
     final token = await api.getToken();
     final uri = _buildTryOnUri();
 
-    print('VFR REQUEST URI => $uri');
-    print('VFR BODY PHOTO => $bodyPhotoPath');
-    print('VFR TOP URL => ${topImageUrl ?? ''}');
-    print('VFR BOTTOM URL => ${bottomImageUrl ?? ''}');
-    print('VFR ONE PIECE URL => ${onePieceImageUrl ?? ''}');
-
     final request = http.MultipartRequest('POST', uri);
 
     if (token != null && token.isNotEmpty) {
@@ -64,12 +58,6 @@ class VfrService {
     final trimmed = text.trimLeft();
     final looksLikeJson =
         trimmed.startsWith('{') || trimmed.startsWith('[');
-
-    print('VFR STATUS => ${response.statusCode}');
-    print('VFR CONTENT-TYPE => $contentType');
-    print(
-      'VFR RESPONSE BODY => ${text.length > 500 ? text.substring(0, 500) : text}',
-    );
 
     if (!contentType.contains('application/json') && !looksLikeJson) {
       return {

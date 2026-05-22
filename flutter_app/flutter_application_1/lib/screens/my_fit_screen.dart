@@ -23,6 +23,34 @@ class MyFitScreen extends StatefulWidget {
 }
 
 class _MyFitScreenState extends State<MyFitScreen> {
+  static const List<String> _topSizeOptions = [
+    '',
+    'XS',
+    'S',
+    'M',
+    'L',
+    'XL',
+    'XXL',
+  ];
+
+  static const List<String> _bottomSizeOptions = [
+    '',
+    'XS',
+    'S',
+    'M',
+    'L',
+    'XL',
+    'XXL',
+    '28',
+    '30',
+    '32',
+    '34',
+    '36',
+    '38',
+    '40',
+    '42',
+  ];
+
   final _height = TextEditingController();
   final _weight = TextEditingController();
   final ImagePicker _picker = ImagePicker();
@@ -31,6 +59,8 @@ class _MyFitScreenState extends State<MyFitScreen> {
   String _facePhotoPath = '';
   String _bodyPhotoPath = '';
   String _processedBodyPhotoPath = '';
+  String _selectedUsualTopSize = '';
+  String _selectedUsualBottomSize = '';
 
   bool _processingBody = false;
 
@@ -47,6 +77,9 @@ class _MyFitScreenState extends State<MyFitScreen> {
     if (currentUserBodyTemplateNotifier.value.trim().isNotEmpty) {
       _selectedTemplate = currentUserBodyTemplateNotifier.value;
     }
+
+    _selectedUsualTopSize = currentUserUsualTopSizeNotifier.value.trim();
+    _selectedUsualBottomSize = currentUserUsualBottomSizeNotifier.value.trim();
 
     BackgroundRemover.instance.initializeOrt();
   }
@@ -186,6 +219,32 @@ class _MyFitScreenState extends State<MyFitScreen> {
           width: 1.2,
         ),
       ),
+    );
+  }
+
+  Widget _sizeDropdown({
+    required String label,
+    required List<String> options,
+    required String value,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return DropdownButtonFormField<String>(
+      initialValue: options.contains(value) ? value : '',
+      decoration: _underlineInput(label),
+      dropdownColor: DrippyColors.cardBackground,
+      style: const TextStyle(
+        color: DrippyColors.textPrimary,
+        fontSize: 15,
+      ),
+      items: options
+          .map(
+            (option) => DropdownMenuItem<String>(
+              value: option,
+              child: Text(option.isEmpty ? 'Skip for now' : option),
+            ),
+          )
+          .toList(),
+      onChanged: onChanged,
     );
   }
 
@@ -467,6 +526,8 @@ Widget _uploadBox({
       height: height,
       weight: weight,
       template: _selectedTemplate,
+      usualTopSize: _selectedUsualTopSize,
+      usualBottomSize: _selectedUsualBottomSize,
     );
 
     if (!mounted) return;
@@ -563,6 +624,37 @@ Widget _uploadBox({
                       keyboardType: TextInputType.number,
                       decoration: _underlineInput('Weight (kg)'),
                       style: const TextStyle(color: DrippyColors.textPrimary),
+                    ),
+                    const SizedBox(height: 22),
+                    const Text(
+                      'Your Usual Size',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: DrippyColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _sizeDropdown(
+                      label: 'Tops',
+                      options: _topSizeOptions,
+                      value: _selectedUsualTopSize,
+                      onChanged: (value) {
+                        setState(() {
+                          _selectedUsualTopSize = (value ?? '').trim();
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 18),
+                    _sizeDropdown(
+                      label: 'Bottoms',
+                      options: _bottomSizeOptions,
+                      value: _selectedUsualBottomSize,
+                      onChanged: (value) {
+                        setState(() {
+                          _selectedUsualBottomSize = (value ?? '').trim();
+                        });
+                      },
                     ),
                     const SizedBox(height: 22),
                     _templateSelector(),

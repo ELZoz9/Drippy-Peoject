@@ -63,7 +63,7 @@ router.post(
       const localBodyPhotoUrl = `/uploads/vfr-inputs/${req.file.filename}`;
       const publicBodyPhotoUrl = normalizePublicImageUrl(localBodyPhotoUrl);
 
-      const resultImageUrl = await runTryOnWorkflow({
+      const workflowResult = await runTryOnWorkflow({
         bodyImageUrl: publicBodyPhotoUrl,
         topImageUrl,
         bottomImageUrl,
@@ -73,7 +73,9 @@ router.post(
       return res.json({
         success: true,
         message: 'Try-on completed successfully',
-        resultImageUrl,
+        resultImageUrl: workflowResult.resultImageUrl,
+        usedBackgroundRemoval: workflowResult.usedBackgroundRemoval,
+        fallbackToOriginal: workflowResult.fallbackToOriginal,
         input: {
           bodyImageUrl: publicBodyPhotoUrl,
           topImageUrl: normalizePublicImageUrl(topImageUrl),
